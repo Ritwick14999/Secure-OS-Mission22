@@ -1,0 +1,57 @@
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 31f23a3..45db2c7 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -601,23 +601,39 @@ int
+ kkill(int pid)
+ {
+   struct proc *p;
++  struct proc *me = myproc();
+ 
+   if (pid == 0)
+     return -1;
+ 
++  // SECURELAB: least privilege for kill(). xv6 has no users, so without a
++  // check any process could kill any other, including init (pid 1), which
++  // panics the whole kernel. Allow killing only yourself or your descendants.
++  // wait_lock protects p->parent; take it before p->lock (same order as wait()).
++  acquire(&wait_lock);
+   for (p = proc; p < &proc[NPROC]; p++) {
+     acquire(&p->lock);
+     if (p->pid == pid) {
++      struct proc *q;
++      for (q = p; q != 0 && q != me; q = q->parent)
++        ;
++      if (q != me) {
++        release(&p->lock);
++        release(&wait_lock);
++        return -1;   // not ours: permission denied
++      }
+       p->killed = 1;
+       if (p->state == SLEEPING) {
+         // Wake process from sleep().
+         p->state = RUNNABLE;
+       }
+       release(&p->lock);
++      release(&wait_lock);
+       return 0;
+     }
+     release(&p->lock);
+   }
++  release(&wait_lock);
+   return -1;
+ }
+ 
+diff --git a/user/kill.c b/user/kill.c
+index fdca04e..e033a96 100644
+--- a/user/kill.c
++++ b/user/kill.c
+@@ -12,6 +12,7 @@ main(int argc, char **argv)
+     exit(1);
+   }
+   for (i = 1; i < argc; i++)
+-    kill(atoi(argv[i]));
++    if (kill(atoi(argv[i])) < 0)
++      fprintf(2, "kill: %s: not permitted or no such process\n", argv[i]);
+   exit(0);
+ }

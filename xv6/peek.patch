@@ -1,0 +1,59 @@
+diff --git a/Makefile b/Makefile
+index a26f3db..b03637e 100644
+--- a/Makefile
++++ b/Makefile
+@@ -151,6 +151,7 @@ UPROGS=\
+ 	$U/_forphan\
+ 	$U/_dorphan\
+ 	$U/_sync\
++	$U/_peek\
+ 
+ fs.img: mkfs/mkfs README $(UPROGS)
+ 	mkfs/mkfs fs.img README $(UPROGS)
+diff --git a/user/peek.c b/user/peek.c
+new file mode 100644
+index 0000000..c235e7c
+--- /dev/null
++++ b/user/peek.c
+@@ -0,0 +1,41 @@
++// SECURELAB xv6 experiment 1: can a user process touch memory it should not?
++// Each probe runs in its own child; the parent reports whether the child
++// finished normally or was killed by the kernel (page fault -> exit -1).
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "kernel/riscv.h"
++#include "kernel/memlayout.h"
++#include "user/user.h"
++
++static void
++probe(char *what, uint64 addr, int write)
++{
++  int pid = fork();
++  if(pid == 0){
++    volatile char *p = (volatile char *)addr;
++    if(write){
++      *p = 0x42;
++      printf("  child: WROTE to 0x%lx  <-- not stopped!\n", addr);
++    } else {
++      char c = *p;
++      printf("  child: READ 0x%lx -> 0x%x  <-- not stopped!\n", addr, (unsigned char)c);
++    }
++    exit(0);
++  }
++  int status;
++  wait(&status);
++  printf("%s | %s 0x%lx | %s\n", what, write ? "write" : "read ", addr,
++         status == 0 ? "ALLOWED" : "BLOCKED (child killed by kernel)");
++}
++
++int
++main(void)
++{
++  printf("peek: probing memory from user mode (pid %d)\n", getpid());
++  probe("kernel text (KERNBASE)",        KERNBASE, 0);
++  probe("trampoline page (no PTE_U)",    TRAMPOLINE, 0);
++  probe("trapframe page (no PTE_U)",     TRAPFRAME, 0);
++  probe("address 0 (NULL pointer)",      0, 0);
++  probe("own code page (W^X check)",     (uint64)main, 1);
++  exit(0);
++}
